@@ -39,7 +39,7 @@ class LearnDash
      * sincronizzazione per utente alla volta, dalla lettura dei diritti al
      * salvataggio dei corsi gestiti; se il lock non arriva è un errore. Se
      * LearnDash non arriva allo stato voluto, si salva quello che è riuscito e
-     * poi si lancia un'eccezione: il push risponde 500 e il Bookshop riprova.
+     * poi si lancia un'eccezione: il push risponde 500 e si può ripetere.
      */
     public static function sync(int $user_id): void
     {
@@ -123,7 +123,7 @@ class LearnDash
 
     /**
      * Sincronizza tutti gli utenti, anche dopo un errore; alla fine, se qualcuno
-     * è fallito, un'eccezione: il push risponde 500 e il Bookshop riprova.
+     * è fallito, un'eccezione: il push risponde 500 e si può ripetere.
      */
     public static function sync_users(array $user_ids): void
     {

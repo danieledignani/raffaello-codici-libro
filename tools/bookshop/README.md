@@ -1,7 +1,7 @@
 # Bookshop → Raffaello Scuola: licenze RSCU
 
 Il codice per il Bookshop è il plugin **Raffaello Licenze — Bookshop**, repository
-`danieledignani/raffaello-licenze-bookshop` (da creare), con la sua documentazione. Prende
+`danieledignani/raffaello-licenze-bookshop`, con la sua documentazione. Prende
 il posto dello snippet per Code Snippets che stava qui fino alla 1.5.0: dove era stato
 incollato va disattivato quando si attiva il plugin, non tutti e due insieme.
 
@@ -30,8 +30,8 @@ esempio dal server del Bookshop per provare Cloudflare.
 
 ## Ordine del go-live
 
-1. Raffaello Identity sul Bookshop di produzione: senza il `sub` dell'acquirente le licenze
-   non si attivano da sole.
+1. Raffaello Identity sul Bookshop di produzione: senza il `sub` dell'acquirente il pulsante
+   "Attiva sul mio account" non compare e resta il codice da inserire a mano.
 2. Raffaello Identity, Raffaello Licenze e LearnDash su Raffaello Scuola di produzione.
 3. Su Raffaello Scuola le licenze, con lo SKU dei prodotti e i contenuti; i corsi venduti in
    modalità "Chiusa" e senza la scadenza dell'accesso di LearnDash.
@@ -47,9 +47,9 @@ esempio dal server del Bookshop per provare Cloudflare.
 6. Il collegamento come sopra, poi "Prova connessione".
 7. Prova finale con un prodotto di prova dedicato: pubblicato ma nascosto dal catalogo, con il
    generatore `RSCU-` e uno SKU proprio, e su Raffaello Scuola una licenza di prova con quello
-   SKU. Un utente non amministratore lo compra dal checkout, poi l'ordine si rimborsa per intero:
-   attivazione e revoca si vedono in Licenze > Attivazioni. Finita la prova, il prodotto e la
-   licenza di prova si rendono privati o si eliminano.
+   SKU. Un utente non amministratore lo compra dal checkout e preme "Attiva sul mio account"
+   nell'ordine, poi l'ordine si rimborsa per intero: attivazione e revoca si vedono in Licenze > Attivazioni. Finita la prova, il prodotto si
+   rende privato e la licenza di prova si disattiva.
 8. Solo alla fine, l'apertura delle vendite: i prodotti RSCU veri diventano acquistabili.
 
 ## Rimborso parziale

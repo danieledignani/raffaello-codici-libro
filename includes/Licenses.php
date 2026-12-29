@@ -167,50 +167,18 @@ class Licenses
         return false;
     }
 
-    /**
-     * Configurazione tardiva dello SKU: collega i codici acquistati non revocati
-     * arrivati prima e crea le attivazioni con la loro scadenza (decorrenza
-     * dall'acquisto). Riprende anche i codici già collegati che un errore a metà
-     * ha lasciato senza attivazione. Con il lock dell'ordine, come nel push: la
-     * regola sulla quantità vale per ordine.
-     */
+    /** Configurazione tardiva dello SKU: collega i codici acquistati, non revocati, arrivati prima. */
     private static function configure_sku($licenza): void
     {
         global $wpdb;
-        $codes = Database::get_results($wpdb->prepare(
-            'SELECT c.* FROM ' . Database::table('codici') . " c
-             WHERE c.tipo = 'acquistato' AND c.revocato_il IS NULL
-               AND ((c.licenza_id IS NULL AND c.sku = %s)
-                 OR (c.licenza_id = %d AND c.destinatario_sub IS NOT NULL
-                     AND NOT EXISTS (SELECT 1 FROM " . Database::table('attivazioni') . ' a WHERE a.codice_id = c.id)))
-             ORDER BY c.ordine_id, c.id_esterno',
-            $licenza->sku,
-            (int) $licenza->id
+        $n = Database::query($wpdb->prepare(
+            'UPDATE ' . Database::table('codici') . " SET licenza_id = %d
+             WHERE tipo = 'acquistato' AND licenza_id IS NULL AND revocato_il IS NULL AND sku = %s",
+            (int) $licenza->id,
+            $licenza->sku
         ));
-        foreach ($codes as $code) {
-            $lock = 'rcl_ordine_' . $code->ordine_id;
-            if (!Database::lock($lock, 5)) {
-                Log::warning('Codice acquistato non collegato: ordine in elaborazione, si riprova al prossimo salvataggio della licenza.', ['ordine' => (int) $code->ordine_id]);
-                continue;
-            }
-            try {
-                $linked = Database::update('codici', ['licenza_id' => (int) $licenza->id], ['id' => (int) $code->id, 'licenza_id' => null]);
-                $code = Database::get_code((int) $code->id);
-                if ((int) $code->licenza_id !== (int) $licenza->id || $code->revocato_il !== null) {
-                    continue;
-                }
-                $esito = Activations::assign_purchase($code);
-            } finally {
-                Database::unlock($lock);
-            }
-            if ($linked || $esito !== 'codice_libero') {
-                Log::info('Codice acquistato collegato alla licenza configurata.', [
-                    'codice'  => Codes::mask($code->codice),
-                    'ordine'  => (int) $code->ordine_id,
-                    'licenza' => (int) $licenza->id,
-                    'esito'   => $esito,
-                ]);
-            }
+        if ($n) {
+            Log::info('Codici acquistati collegati alla licenza configurata.', ['licenza' => (int) $licenza->id, 'codici' => $n]);
         }
     }
 }

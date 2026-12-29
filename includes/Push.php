@@ -10,8 +10,9 @@ if (!defined('ABSPATH')) {
  * Licenze vendute sul Bookshop: POST /wp-json/raffaello-licenze/v1/eventi.
  *
  * Lo manda il plugin "Raffaello Licenze — Bookshop", firmato con HMAC-SHA256 di
- * timestamp + "." + corpo e il segreto di Config. Eventi: licenze_assegnate,
- * licenze_revocate e ping, che prova collegamento e firma senza scrivere niente.
+ * timestamp + "." + corpo e il segreto di Config. Eventi: licenze_assegnate
+ * (codici venduti, da attivare), licenze_attivate (l'acquirente ha premuto il
+ * pulsante), licenze_revocate e ping, che prova collegamento e firma senza scrivere.
  * Ogni licenza è idempotente sul suo id esterno (id di License Manager): un
  * push ripetuto non cambia niente, una revoca è definitiva anche se arriva
  * prima dell'assegnazione.
@@ -84,7 +85,7 @@ class Push
         try {
             $response = $too_big ? self::rejected('corpo oltre 64 KB') : self::respond($data);
         } catch (\Throwable $e) {
-            Log::error('Push non elaborato (' . get_class($e) . '), il Bookshop riproverà.', ['ordine' => $data['ordine']['id'] ?? null]);
+            Log::error('Push non elaborato (' . get_class($e) . ').', ['ordine' => $data['ordine']['id'] ?? null]);
             $response = new \WP_Error('rcl_errore', 'Errore interno, riprovare.', ['status' => 500]);
         }
 
@@ -98,7 +99,7 @@ class Push
         return $response;
     }
 
-    /** Corpo di una richiesta con firma valida: ping, oppure licenze assegnate o revocate. */
+    /** Corpo di una richiesta con firma valida: ping, oppure licenze assegnate, attivate o revocate. */
     private static function respond($data)
     {
         if (($data['evento'] ?? null) === 'ping') {
@@ -110,11 +111,10 @@ class Push
             return self::rejected($evento);
         }
 
-        // Un evento per ordine alla volta: assegnazione e revoca dello stesso ordine, e la
-        // scelta del primo codice per ordine e licenza, non si sovrappongono.
+        // Un evento per ordine alla volta: attivazione e revoca dello stesso ordine non si sovrappongono.
         $lock = 'rcl_ordine_' . $evento['ordine_id'];
         if (!Database::lock($lock, 5)) {
-            Log::warning('Push rimandato: ordine già in elaborazione, il Bookshop riproverà.', ['ordine' => $evento['ordine_id']]);
+            Log::warning('Push rimandato: ordine già in elaborazione.', ['ordine' => $evento['ordine_id']]);
             return new \WP_Error('rcl_occupato', 'Ordine in elaborazione, riprovare.', ['status' => 503]);
         }
         $esiti = [];
@@ -195,7 +195,7 @@ class Push
         if (!is_array($data)) {
             return 'corpo non JSON';
         }
-        if (!in_array($data['evento'] ?? null, ['licenze_assegnate', 'licenze_revocate'], true)) {
+        if (!in_array($data['evento'] ?? null, ['licenze_assegnate', 'licenze_attivate', 'licenze_revocate'], true)) {
             return 'evento sconosciuto';
         }
         $ordine_id = $data['ordine']['id'] ?? null;
@@ -208,6 +208,9 @@ class Push
         }
         if ($sub !== null && (!is_string($sub) || !preg_match('/^[\x21-\x7e]{1,64}$/', $sub))) {
             return 'cliente.sub non valido';
+        }
+        if ($sub === null && $data['evento'] === 'licenze_attivate') {
+            return 'cliente.sub mancante';
         }
         $licenze = $data['licenze'] ?? null;
         if (!is_array($licenze) || !$licenze || count($licenze) > self::MAX_LICENZE || array_keys($licenze) !== range(0, count($licenze) - 1)) {
@@ -261,7 +264,10 @@ class Push
         ];
     }
 
-    /** licenze_assegnate: salva il codice, lo collega alla licenza dallo SKU e attiva per l'acquirente. */
+    /**
+     * licenze_assegnate e licenze_attivate: salva il codice e lo collega alla licenza dallo SKU. Lo
+     * attiva solo il secondo, che parte quando l'acquirente preme il pulsante sul Bookshop.
+     */
     private static function assign(array $licenza, array $evento): string
     {
         $code = self::upsert($licenza, $evento, null);
@@ -279,7 +285,9 @@ class Push
             Database::update('codici', ['licenza_id' => (int) $catalogo->id], ['id' => (int) $code->id, 'licenza_id' => null]);
             $code = Database::get_code((int) $code->id);
         }
-        return Activations::assign_purchase($code);
+        return $evento['evento'] === 'licenze_attivate'
+            ? Activations::activate_purchase($code, $evento['sub'])
+            : Activations::purchase_outcome($code);
     }
 
     /** licenze_revocate: revoca definitiva; se il codice non c'è ancora lo crea già revocato (lapide). */
@@ -296,8 +304,8 @@ class Push
 
     /**
      * Codice acquistato con quell'id esterno, creato se manca. Null se esiste
-     * con chiave, ordine o destinatario diversi, o se la chiave è già di un
-     * altro codice: è un conflitto e non si tocca niente.
+     * con chiave o ordine diversi, o se la chiave è già di un altro codice: è un
+     * conflitto e non si tocca niente.
      */
     private static function upsert(array $licenza, array $evento, ?string $revocato_il)
     {
@@ -323,12 +331,11 @@ class Push
             $code = $find();
         }
 
-        if (!$code || $code->codice !== $licenza['chiave'] || (int) $code->ordine_id !== $evento['ordine_id'] || $code->destinatario_sub !== $evento['sub']) {
+        if (!$code || $code->codice !== $licenza['chiave'] || (int) $code->ordine_id !== $evento['ordine_id']) {
             Log::warning('Licenza in conflitto con i dati già ricevuti: nessuna modifica.', [
                 'id_esterno' => $licenza['id'],
                 'codice'     => Codes::mask($licenza['chiave']),
                 'ordine'     => $evento['ordine_id'],
-                'sub'        => $evento['sub'],
             ]);
             return null;
         }

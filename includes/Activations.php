@@ -13,8 +13,9 @@ if (!defined('ABSPATH')) {
  * - st:<codice_id>:<user_id>  una per utente e codice stampato;
  * - man:<licenza_id>:<user_id> una per utente e licenza data dall'admin.
  *
- * Gli acquisti arrivano con il sub di Identity e si agganciano all'utente
- * WordPress quando ce n'è uno solo con quel sub (subito o al login).
+ * Gli acquisti si attivano con il pulsante sul Bookshop, per il sub di Identity di
+ * chi lo preme, e si agganciano all'utente WordPress quando ce n'è uno solo con
+ * quel sub (subito o al login); oppure con il codice, come quelli stampati.
  */
 class Activations
 {
@@ -114,68 +115,64 @@ class Activations
             'data_creazione' => $now,
             'data_modifica'  => $now,
         ]) === 1;
-        return [self::by_key($data['chiave']), $created];
+        $row = self::by_key($data['chiave']);
+        if (!$row) {
+            throw new \RuntimeException('Attivazione eliminata nel frattempo');
+        }
+        return [$row, $created];
     }
 
     /**
-     * Attivazione per l'acquirente di un codice acquistato già collegato a una
-     * licenza (push dal Bookshop e configurazione tardiva dello SKU), con il lock
-     * dell'ordine già preso. Restituisce l'esito per il Bookshop.
+     * Esito per il Bookshop di un codice venduto: quello della sua attivazione, se qualcuno l'ha già
+     * usato, altrimenti il codice è libero. Con un'attivazione risincronizza i corsi: un reinvio rifà
+     * una sincronizzazione fallita.
      */
-    public static function assign_purchase($code): string
+    public static function purchase_outcome($code): string
     {
-        global $wpdb;
-        $sub = $code->destinatario_sub;
-
-        // Se il codice ha già la sua attivazione (un reinvio, o un riscatto a mano) l'esito viene da lei:
-        // così un ordine senza destinatario riscattato a mano si chiude, e la seconda copia riscattata
-        // dall'acquirente non rende "libera" la prima.
         $row = self::by_key('acq:' . $code->id);
         if (!$row) {
-            if ($sub === null) {
-                return 'senza_destinatario';
-            }
-            // Quantità > 1: per ordine e licenza l'acquirente riceve solo il primo codice, gli altri restano liberi.
-            $first = Database::get_var($wpdb->prepare(
-                'SELECT 1 FROM ' . Database::table('attivazioni') . ' WHERE ordine_id = %d AND licenza_id = %d AND sub = %s AND codice_id <> %d LIMIT 1',
-                (int) $code->ordine_id,
-                (int) $code->licenza_id,
-                $sub,
-                (int) $code->id
-            ));
-            if ($first) {
-                return 'codice_libero';
-            }
-            $users = self::users_by_sub($sub);
-            $row = self::create([
-                'chiave'     => 'acq:' . $code->id,
-                'licenza_id' => (int) $code->licenza_id,
-                'user_id'    => count($users) === 1 ? $users[0] : null,
-                'sub'        => $sub,
-                'codice_id'  => (int) $code->id,
-                'origine'    => self::ACQUISTO,
-                'ordine_id'  => (int) $code->ordine_id,
-                'scade_il'   => $code->scade_il,
-            ])[0];
-        }
-
-        // Riscattato a mano da qualcun altro, quando era libero.
-        if ($sub !== null && $row->sub !== $sub) {
             return 'codice_libero';
         }
-        // Ripetizione dopo che l'utente è comparso: si aggancia ora.
-        if ($row->user_id === null && $sub !== null) {
-            $users = self::users_by_sub($sub);
-            if (count($users) === 1) {
-                Database::update('attivazioni', ['user_id' => $users[0], 'data_modifica' => Database::now()], ['id' => (int) $row->id, 'user_id' => null]);
-                $row = self::by_key('acq:' . $code->id);
-            }
-        }
-        // Sempre, anche se l'attivazione c'era già: un reinvio rifà una sincronizzazione fallita.
         if ($row->user_id !== null) {
             LearnDash::sync((int) $row->user_id);
         }
         return $row->stato === self::REVOCATA ? 'revocata' : 'attivata';
+    }
+
+    /**
+     * Attiva un codice venduto per il sub di chi ha premuto il pulsante sul Bookshop. Ripetibile. Se
+     * il sub non ha ancora un utente WordPress, l'attivazione si aggancia al suo primo accesso.
+     */
+    public static function activate_purchase($code, string $sub): string
+    {
+        if (Codes::blocked($code, Licenses::get((int) $code->licenza_id)) !== null) {
+            return 'non_attiva';
+        }
+        if (!Licenses::posts((int) $code->licenza_id)) {
+            return 'in_attesa_configurazione';
+        }
+        list($row) = self::create([
+            'chiave'     => 'acq:' . $code->id,
+            'licenza_id' => (int) $code->licenza_id,
+            'sub'        => $sub,
+            'codice_id'  => (int) $code->id,
+            'origine'    => self::ACQUISTO,
+            'ordine_id'  => (int) $code->ordine_id,
+            'scade_il'   => $code->scade_il,
+        ]);
+        $users = self::users_by_sub($sub);
+        // Se è già di un utente conta lui, non il sub: può averla riscattata prima di collegare Identity.
+        if ($row->user_id !== null ? !in_array((int) $row->user_id, $users, true) : $row->sub !== $sub) {
+            return 'gia_utilizzata';
+        }
+        if ($row->stato === self::REVOCATA) {
+            return 'revocata';
+        }
+        if (count($users) === 1) {
+            self::link_user($users[0]);
+            LearnDash::sync($users[0]);
+        }
+        return 'attivata';
     }
 
     /**
@@ -192,17 +189,15 @@ class Activations
     }
 
     /**
-     * Revoca di una singola attivazione dall'admin, anche per i rimborsi parziali. Vero se l'ha
-     * revocata ora. Sincronizza anche se era già revocata: ripeterla rifà una sincronizzazione fallita.
+     * Revoca di una singola attivazione dall'admin. Vero se l'ha revocata ora. Sincronizza anche se
+     * era già revocata: ripeterla rifà una sincronizzazione fallita.
      */
     public static function revoke(int $id): bool
     {
-        $row = self::get($id);
-        if (!$row) {
-            return false;
-        }
         $changed = Database::update('attivazioni', ['stato' => self::REVOCATA, 'data_modifica' => Database::now()], ['id' => $id, 'stato' => self::ATTIVA]) === 1;
-        if ($row->user_id !== null) {
+        // Dopo la revoca: nel frattempo un primo accesso può averla agganciata all'utente e iscritto ai corsi.
+        $row = self::get($id);
+        if ($row && $row->user_id !== null) {
             LearnDash::sync((int) $row->user_id);
         }
         return $changed;
@@ -224,10 +219,23 @@ class Activations
             return false;
         }
         $changed = Database::update('attivazioni', ['stato' => self::ATTIVA, 'data_modifica' => Database::now()], ['id' => $id, 'stato' => self::REVOCATA]) === 1;
-        if ($row->user_id !== null) {
+        $row = self::get($id);
+        if ($row && $row->user_id !== null) {
             LearnDash::sync((int) $row->user_id);
         }
         return $changed;
+    }
+
+    /**
+     * Elimina un'attivazione dall'admin: l'utente può attivare di nuovo lo stesso codice da solo, a
+     * differenza di una revoca. Prima la revoca, che toglie i corsi: se la sincronizzazione fallisce
+     * la riga resta, revocata, e si ripete.
+     */
+    public static function delete(int $id): bool
+    {
+        global $wpdb;
+        self::revoke($id);
+        return Database::query($wpdb->prepare('DELETE FROM ' . Database::table('attivazioni') . ' WHERE id = %d AND stato = %s', $id, self::REVOCATA)) === 1;
     }
 
     /**

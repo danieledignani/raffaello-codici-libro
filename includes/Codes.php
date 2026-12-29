@@ -91,12 +91,11 @@ class Codes
 
         // 2. Codice revocato o disattivato, licenza disattivata, termine per riscattare superato.
         // Da qui in poi gli esiti negativi contano come tentativi, come i codici inesistenti.
-        if ($code->revocato_il !== null || !(int) $code->attivo || ($licenza && !(int) $licenza->attiva)) {
-            return self::counted($user_id, self::result(false, 'non_attivo', __('Questo codice non è più attivo.', 'raffaello-codici-libro')));
-        }
-        if (($code->attivabile_fino !== null && $code->attivabile_fino <= $now)
-            || ($code->tipo === self::ACQUISTATO && $code->scade_il !== null && $code->scade_il <= $now)) {
-            return self::counted($user_id, self::result(false, 'scaduto', __('Questo codice è scaduto.', 'raffaello-codici-libro')));
+        $blocco = self::blocked($code, $licenza);
+        if ($blocco !== null) {
+            return self::counted($user_id, self::result(false, $blocco, $blocco === 'scaduto'
+                ? __('Questo codice è scaduto.', 'raffaello-codici-libro')
+                : __('Questo codice non è più attivo.', 'raffaello-codici-libro')));
         }
 
         // 3. Acquistato e già attivato da un altro, anche se in attesa di agganciarsi al suo profilo.
@@ -107,7 +106,7 @@ class Codes
         // 4. Acquistato con uno SKU non ancora configurato.
         if ($code->tipo === self::ACQUISTATO && !$licenza) {
             Log::warning('Riscatto di un codice acquistato in attesa di configurazione.', ['codice' => self::mask($code->codice), 'sku' => $code->sku, 'user_id' => $user_id]);
-            return self::result(false, 'in_attesa', __('Codice ricevuto: l\'attivazione sarà disponibile a breve.', 'raffaello-codici-libro'));
+            return self::result(false, 'in_attesa', __('Codice valido, ma il contenuto non è ancora disponibile: riprova più tardi.', 'raffaello-codici-libro'));
         }
 
         // 5. Licenza senza contenuti.
@@ -146,6 +145,17 @@ class Codes
         return $result;
     }
 
+    /** Perché il codice non si può più usare, da nessuno: 'non_attivo', 'scaduto' o null. */
+    public static function blocked($code, $licenza): ?string
+    {
+        $now = Database::now();
+        if ($code->revocato_il !== null || !(int) $code->attivo || ($licenza && !(int) $licenza->attiva)) {
+            return 'non_attivo';
+        }
+        return ($code->attivabile_fino !== null && $code->attivabile_fino <= $now)
+            || ($code->tipo === self::ACQUISTATO && $code->scade_il !== null && $code->scade_il <= $now) ? 'scaduto' : null;
+    }
+
     /**
      * Attivazione dell'utente da questo codice. Per un acquistato in attesa con
      * il sub dell'utente (per esempio arrivato prima del suo primo login) prova
@@ -167,7 +177,11 @@ class Codes
     /** Codice non trovato: forse è di un'altra piattaforma, altrimenti non è valido. */
     private static function not_found(string $norm): array
     {
-        if (preg_match('/^([A-Z]{4})[' . self::ALFABETO . ']{8}$/', $norm, $m) && $m[1] !== self::PREFISSO) {
+        if (preg_match('/^([A-Z]{4})[' . self::ALFABETO . ']{8}$/', $norm, $m)) {
+            // Venduto ma non ancora arrivato dal Bookshop, che lo manda un minuto o due dopo l'acquisto.
+            if ($m[1] === self::PREFISSO) {
+                return self::result(false, 'non_valido', __('Codice non trovato. Se l\'hai appena acquistato riprova fra qualche minuto, altrimenti controlla di averlo scritto bene.', 'raffaello-codici-libro'));
+            }
             // Prefisso → piattaforma, "*" per gli altri prefissi.
             $piattaforme = apply_filters('rcl_piattaforme_codici', [
                 'RLAB' => __('RAF Lab', 'raffaello-codici-libro'),

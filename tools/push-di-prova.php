@@ -11,8 +11,9 @@
  * SKU passati che non corrispondono a una licenza attiva (sku_sconosciuti).
  *
  * Opzioni:
- *   --sub=123                    sub di Identity del destinatario (senza: nessun destinatario)
- *   --evento=licenze_revocate    default licenze_assegnate; oppure ping
+ *   --sub=123                    sub di Identity dell'acquirente (senza: acquisto da ospite)
+ *   --evento=licenze_attivate    default licenze_assegnate; oppure licenze_attivate (serve --sub),
+ *                                licenze_revocate o ping
  *   --id=900001                  id della licenza di License Manager (default casuale)
  *   --chiave=RSCU-AB12-CD34      chiave della prima licenza (default casuale)
  *   --ordine=12345               id dell'ordine (default casuale)
@@ -20,7 +21,8 @@
  *   --quantita=2                 licenze nello stesso ordine, con id consecutivi
  *
  * Il corpo va in push-di-prova.json nella cartella corrente; la firma vale 5 minuti.
- * Per ripetere lo stesso push riusa --id, --chiave e --ordine.
+ * Per ripetere lo stesso push riusa --id, --chiave e --ordine (con --quantita solo la prima
+ * chiave resta la stessa).
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -32,7 +34,7 @@ $opt = getopt('', ['url:', 'sku:', 'sub:', 'evento:', 'id:', 'chiave:', 'ordine:
 $secret = (string) getenv('RCL_BOOKSHOP_SECRET');
 $evento = $opt['evento'] ?? 'licenze_assegnate';
 if (empty($opt['url']) || ($evento !== 'ping' && empty($opt['sku'])) || $secret === '') {
-    fwrite(STDERR, "Uso: RCL_BOOKSHOP_SECRET=... php tools/push-di-prova.php --url=https://dev.raffaelloscuola.it --sku=SKU [--sub=123] [--evento=licenze_revocate] [--id=N] [--chiave=RSCU-XXXX-XXXX] [--ordine=N] [--giorni=365] [--quantita=1]\n"
+    fwrite(STDERR, "Uso: RCL_BOOKSHOP_SECRET=... php tools/push-di-prova.php --url=https://dev.raffaelloscuola.it --sku=SKU [--sub=123] [--evento=licenze_attivate|licenze_revocate] [--id=N] [--chiave=RSCU-XXXX-XXXX] [--ordine=N] [--giorni=365] [--quantita=1]\n"
         . "     RCL_BOOKSHOP_SECRET=... php tools/push-di-prova.php --url=https://dev.raffaelloscuola.it --evento=ping [--sku=SKU1,SKU2]\n");
     exit(1);
 }

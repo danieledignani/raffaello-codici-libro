@@ -111,6 +111,10 @@ class Admin
                     check_admin_referer('rcl_reactivate_' . $id);
                     self::back('rcl_attivazioni', ['rcl_msg' => Activations::reactivate($id) ? 'riattivata' : 'non_riattivabile']);
                     break;
+                case 'delete_attivazione':
+                    check_admin_referer('rcl_delete_attivazione_' . $id);
+                    self::back('rcl_attivazioni', ['rcl_msg' => $this->delete_attivazione($id) ? 'attivazione_eliminata' : 'attivazione_non_trovata']);
+                    break;
                 case 'save_impostazioni':
                     check_admin_referer('rcl_impostazioni');
                     // Segreto: vuoto = resta quello che c'è; se non è valido non si salva niente.
@@ -292,6 +296,26 @@ class Admin
         }
         Log::info($tombstone ? 'Codice acquistato revocato definitivamente dall\'admin.' : 'Codice acquistato revocato risincronizzato dall\'admin.', ['codice' => Codes::mask($code->codice), 'ordine' => (int) $code->ordine_id, 'admin' => get_current_user_id()]);
         return $tombstone ? 'codice_revocato' : 'codice_risincronizzato';
+    }
+
+    /** Elimina un'attivazione. La riga sparisce dall'elenco: chi l'ha tolta e a chi resta nel log. */
+    private function delete_attivazione(int $id): bool
+    {
+        $a = Activations::get($id);
+        if (!$a || !Activations::delete($id)) {
+            return false;
+        }
+        $code = $a->codice_id !== null ? Database::get_code((int) $a->codice_id) : null;
+        Log::info('Attivazione eliminata dall\'admin.', [
+            'licenza' => (int) $a->licenza_id,
+            'user_id' => $a->user_id,
+            'sub'     => $a->sub,
+            'origine' => $a->origine,
+            'codice'  => $code ? Codes::mask($code->codice) : null,
+            'ordine'  => $a->ordine_id,
+            'admin'   => get_current_user_id(),
+        ]);
+        return true;
     }
 
     /** Elimina un codice stampato mai riscattato; gli altri si disattivano. */
@@ -707,7 +731,7 @@ class Admin
                         <th><?php esc_html_e('Tipo', 'raffaello-codici-libro'); ?></th>
                         <th><?php esc_html_e('Licenza', 'raffaello-codici-libro'); ?></th>
                         <th><?php esc_html_e('Ordine', 'raffaello-codici-libro'); ?></th>
-                        <th><?php esc_html_e('Destinatario (sub)', 'raffaello-codici-libro'); ?></th>
+                        <th><?php esc_html_e('Acquirente (sub)', 'raffaello-codici-libro'); ?></th>
                         <th><?php esc_html_e('Attivabile fino al / Scade il', 'raffaello-codici-libro'); ?></th>
                         <th><?php esc_html_e('Stato', 'raffaello-codici-libro'); ?></th>
                         <th><?php esc_html_e('Attivazioni', 'raffaello-codici-libro'); ?></th>
@@ -781,7 +805,7 @@ class Admin
                     <?php if ($acquistato) : ?>
                         <tr><th><?php esc_html_e('Licenza', 'raffaello-codici-libro'); ?></th><td><?php echo esc_html($code->licenza_id !== null ? Licenses::get((int) $code->licenza_id)->nome : sprintf(__('SKU %s non configurato', 'raffaello-codici-libro'), $code->sku ?? '—')); ?></td></tr>
                         <tr><th><?php esc_html_e('Ordine', 'raffaello-codici-libro'); ?></th><td><?php echo esc_html('#' . $code->ordine_id . ($code->riga_ordine !== null ? ' · ' . sprintf(__('riga %d', 'raffaello-codici-libro'), $code->riga_ordine) : '') . ' · SKU ' . ($code->sku ?? '—') . ' · ' . sprintf(__('licenza Bookshop %d', 'raffaello-codici-libro'), $code->id_esterno)); ?></td></tr>
-                        <tr><th><?php esc_html_e('Destinatario (sub)', 'raffaello-codici-libro'); ?></th><td><?php echo esc_html($code->destinatario_sub ?? '—'); ?></td></tr>
+                        <tr><th><?php esc_html_e('Acquirente (sub)', 'raffaello-codici-libro'); ?></th><td><?php echo esc_html($code->destinatario_sub ?? '—'); ?></td></tr>
                         <tr><th><?php esc_html_e('Scade il', 'raffaello-codici-libro'); ?></th><td><?php echo esc_html($code->scade_il !== null ? Codes::date($code->scade_il) : __('senza scadenza', 'raffaello-codici-libro')); ?></td></tr>
                         <tr><th><?php esc_html_e('Revocato il', 'raffaello-codici-libro'); ?></th><td><?php echo esc_html($code->revocato_il !== null ? Codes::date($code->revocato_il) : '—'); ?></td></tr>
                     <?php else : ?>
@@ -928,6 +952,7 @@ class Admin
         <div class="wrap">
             <h1><?php esc_html_e('Attivazioni', 'raffaello-codici-libro'); ?></h1>
             <?php $this->notice(); ?>
+            <p class="description"><?php esc_html_e('"Revoca" toglie l\'accesso e impedisce di riattivare lo stesso codice. "Elimina" toglie l\'accesso ma lascia che l\'utente attivi di nuovo il codice da solo: con un codice stampato la durata riparte da capo, con uno acquistato la scadenza resta la sua.', 'raffaello-codici-libro'); ?></p>
 
             <form method="post" action="<?php echo esc_url(self::url('rcl_attivazioni')); ?>" class="rcl-filtri">
                 <?php wp_nonce_field('rcl_cerca_attivazioni'); ?>
@@ -964,6 +989,13 @@ class Admin
                     // Il codice revocato decide anche se una gara ha lasciato l'attivazione attiva.
                     $revocata = $a->stato === Activations::REVOCATA || $a->codice_revocato !== null;
                     $scaduta = !$revocata && $a->scade_il !== null && $a->scade_il <= $now;
+                    if ($a->codice_id === null) {
+                        $elimina = __('Eliminare questa attivazione? L\'utente perde l\'accesso; per ridarglielo serve una nuova attivazione manuale.', 'raffaello-codici-libro');
+                    } elseif ($a->codice_revocato !== null) {
+                        $elimina = __('Eliminare questa attivazione? Il suo codice resta revocato e non si può più usare.', 'raffaello-codici-libro');
+                    } else {
+                        $elimina = __('Eliminare questa attivazione? L\'utente perde l\'accesso, ma può attivare di nuovo il codice da solo, se il codice è ancora valido. Per impedirglielo usa "Revoca".', 'raffaello-codici-libro');
+                    }
                     ?>
                     <tr>
                         <td>
@@ -987,6 +1019,8 @@ class Admin
                             <?php elseif ($a->codice_revocato === null) : ?>
                                 <a href="<?php echo esc_url(self::action_url('rcl_attivazioni', 'reactivate', (int) $a->id)); ?>"><?php esc_html_e('Riattiva', 'raffaello-codici-libro'); ?></a>
                             <?php endif; ?>
+                            <?php echo $a->codice_revocato === null ? '|' : ''; ?>
+                            <a href="<?php echo esc_url(self::action_url('rcl_attivazioni', 'delete_attivazione', (int) $a->id)); ?>" onclick="return confirm('<?php echo esc_js($elimina); ?>');"><?php esc_html_e('Elimina', 'raffaello-codici-libro'); ?></a>
                         </td>
                     </tr>
                 <?php endforeach; ?>
@@ -1240,9 +1274,11 @@ class Admin
             'grant_esistente'   => ['warning', __('L\'utente ha già un\'attivazione manuale di questa licenza.', 'raffaello-codici-libro')],
             'grant_revocata'    => ['warning', __('L\'utente ha un\'attivazione manuale revocata di questa licenza: usa "Riattiva" nell\'elenco.', 'raffaello-codici-libro')],
             'revocata'          => ['success', __('Attivazione revocata.', 'raffaello-codici-libro')],
+            'attivazione_eliminata' => ['success', __('Attivazione eliminata.', 'raffaello-codici-libro')],
+            'attivazione_non_trovata' => ['error', __('Attivazione non trovata.', 'raffaello-codici-libro')],
             'riattivata'        => ['success', __('Attivazione riattivata.', 'raffaello-codici-libro')],
             'non_modificata'    => ['error', __('Attivazione non trovata o già revocata.', 'raffaello-codici-libro')],
-            'non_riattivabile'  => ['error', __('Attivazione non riattivabile: il suo codice è stato revocato dal Bookshop.', 'raffaello-codici-libro')],
+            'non_riattivabile'  => ['error', __('Attivazione non riattivata: era già attiva o eliminata, oppure il suo codice è stato revocato dal Bookshop.', 'raffaello-codici-libro')],
             'impostazioni_salvate' => ['success', __('Impostazioni salvate.', 'raffaello-codici-libro')],
             'segreto_salvato'   => ['success', __('Impostazioni e segreto del Bookshop salvati.', 'raffaello-codici-libro')],
             'segreto_generato'  => ['success', __('Segreto del Bookshop generato e salvato.', 'raffaello-codici-libro')],

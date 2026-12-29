@@ -104,7 +104,7 @@ class Health
             WHERE tipo = 'acquistato' AND licenza_id IS NULL AND revocato_il IS NULL GROUP BY sku ORDER BY sku");
         $p[] = $attesa
             /* translators: %s: SKU con il numero di codici */
-            ? self::item('in_attesa', self::BLOCCANTE, __('Acquisti in attesa', 'raffaello-codici-libro'), sprintf(__('Codici acquistati senza una licenza con il loro SKU: %s. Crea la licenza con quello SKU: al salvataggio si attivano.', 'raffaello-codici-libro'), implode(', ', array_map(function ($r) {
+            ? self::item('in_attesa', self::BLOCCANTE, __('Acquisti in attesa', 'raffaello-codici-libro'), sprintf(__('Codici acquistati senza una licenza con il loro SKU: %s. Crea la licenza con quello SKU: al salvataggio si collegano e gli acquirenti possono attivarli.', 'raffaello-codici-libro'), implode(', ', array_map(function ($r) {
                 return ($r->sku ?? '—') . ' (' . (int) $r->n . ')';
             }, $attesa))), admin_url('admin.php?page=rcl_codici&stato=in_attesa'))
             : self::item('in_attesa', self::OK, __('Acquisti in attesa', 'raffaello-codici-libro'), __('Nessun codice acquistato aspetta una licenza.', 'raffaello-codici-libro'));
@@ -229,7 +229,7 @@ class Health
         $id = (int) get_option(Frontend::OPTION_MIEI_CONTENUTI);
         $post = $id ? get_post($id) : null;
         if (!$post) {
-            return self::item('pagina', self::ATTENZIONE, $titolo, __('Non scelta, o eliminata: dopo un riscatto il messaggio non rimanda alla pagina con le licenze.', 'raffaello-codici-libro'), $link);
+            return self::item('pagina', self::ATTENZIONE, $titolo, __('Non scelta, o eliminata: chi arriva dal Bookshop o riscatta un codice non trova la pagina con le sue licenze.', 'raffaello-codici-libro'), $link);
         }
         if ($post->post_status !== 'publish') {
             return self::item('pagina', self::ATTENZIONE, $titolo, __('La pagina scelta non è pubblicata.', 'raffaello-codici-libro'), get_edit_post_link($post->ID, 'raw'));
@@ -316,8 +316,8 @@ class Health
         $esiti = [
             'ok'           => __('riuscita', 'raffaello-codici-libro'),
             'rcl_formato'  => __('formato non valido', 'raffaello-codici-libro'),
-            'rcl_occupato' => __('ordine occupato, il Bookshop riprova', 'raffaello-codici-libro'),
-            'rcl_errore'   => __('errore interno, il Bookshop riprova', 'raffaello-codici-libro'),
+            'rcl_occupato' => __('ordine occupato', 'raffaello-codici-libro'),
+            'rcl_errore'   => __('errore interno', 'raffaello-codici-libro'),
         ];
         /* translators: 1: evento, 2: data e ora, 3: esito, 4: IP */
         return self::item('ultimo_evento', self::INFO, $titolo, sprintf(__('%1$s il %2$s, esito: %3$s, IP %4$s.', 'raffaello-codici-libro'),

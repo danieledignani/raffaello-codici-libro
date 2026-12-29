@@ -18,6 +18,9 @@ class Frontend
     /** Query arg e transient dell'esito nel flusso senza JavaScript. */
     const ESITO = 'rcl_esito';
 
+    /** Query arg dell'indirizzo che il Bookshop dà ai clienti: porta a "I miei contenuti". */
+    const INGRESSO = 'raffaello_licenze';
+
     /** L'esito è già nella pagina: si mostra una volta sola per richiesta. */
     private $esito_mostrato = false;
 
@@ -26,6 +29,7 @@ class Frontend
         add_shortcode('raffaello_materiali', [$this, 'shortcode_materiali']);
         add_shortcode('raffaello_codice', [$this, 'shortcode_form']);
         add_shortcode('raffaello_miei_contenuti', [$this, 'shortcode_miei_contenuti']);
+        add_action('template_redirect', [$this, 'ingresso'], 1);
         // Le intestazioni anticache vanno inviate prima dell'output, che contiene gli shortcode.
         add_action('template_redirect', [$this, 'no_cache_shortcodes']);
         // Dopo gli shortcode (priorità 11), che mostrano l'esito vicino al form; senza loop, in fondo.
@@ -51,6 +55,27 @@ class Frontend
                 'error' => __('Si è verificato un errore. Riprova.', 'raffaello-codici-libro'),
             ],
         ]);
+    }
+
+    /** Da /?raffaello_licenze=1 a "I miei contenuti", passando dal login se serve. */
+    public function ingresso(): void
+    {
+        if (!isset($_GET[self::INGRESSO])) {
+            return;
+        }
+        $page = (int) get_option(self::OPTION_MIEI_CONTENUTI);
+        $url = $page && get_post_status($page) === 'publish' ? get_permalink($page) : home_url('/');
+        nocache_headers();
+        wp_safe_redirect(is_user_logged_in() ? $url : self::login_url($url));
+        exit;
+    }
+
+    /** Login di Raffaello Identity, se attivo, con ritorno alla pagina data; altrimenti quello di WordPress. */
+    private static function login_url(string $return_to): string
+    {
+        return function_exists('ri_login_url')
+            ? add_query_arg('return_to', rawurlencode($return_to), ri_login_url())
+            : wp_login_url($return_to);
     }
 
     /**
@@ -244,11 +269,7 @@ class Frontend
     private function render_form(int $post_id): void
     {
         if (!is_user_logged_in()) {
-            // Se Raffaello Identity (SSO) è attivo usa il suo login OIDC, come fa
-            // il link "Accedi" del menu; altrimenti fallback al login WordPress.
-            $login_url = function_exists('ri_login_url')
-                ? ri_login_url()
-                : wp_login_url(get_permalink($post_id) ?: home_url('/'));
+            $login_url = self::login_url(get_permalink($post_id) ?: home_url('/'));
             echo '<div class="rcl-login-invito">';
             echo '<p>' . esc_html__('Accedi per sbloccare i materiali con il codice del tuo libro.', 'raffaello-codici-libro') . '</p>';
             echo '<a class="rcl-button" href="' . esc_url($login_url) . '">' . esc_html__('Accedi', 'raffaello-codici-libro') . '</a>';

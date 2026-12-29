@@ -4,17 +4,17 @@ Tags: licenze, codici, sblocco, materiali, download, scuola, identity, sso, lear
 Requires at least: 5.8
 Tested up to: 6.5
 Requires PHP: 7.4
-Stable tag: 1.5.3
+Stable tag: 1.6.0
 License: GPLv2 or later
 
-Licenze di accesso a pagine, materiali scaricabili e corsi LearnDash: codici stampati sui libri e acquisti sul Bookshop attivati in automatico sul profilo di Raffaello Identity.
+Licenze di accesso a pagine, materiali scaricabili e corsi LearnDash: codici stampati sui libri e acquisti sul Bookshop, da attivare sul profilo di Raffaello Identity.
 
 == Descrizione ==
 
 Una **licenza** sblocca un insieme di contenuti: pagine, articoli e corsi LearnDash. Chi ha una licenza attiva vede le pagine bloccate, scarica i materiali e segue i corsi. Si ottiene in tre modi:
 
 * **Codice stampato sul libro**: condiviso fra tutte le copie, ogni utente che lo inserisce riceve la sua attivazione. Ha un termine per il riscatto (facoltativo); la licenza può dare l'accesso per un numero di giorni dal riscatto oppure senza scadenza.
-* **Acquisto sul Bookshop** (raffaellobookshop.it): License Manager for WooCommerce genera un codice `RSCU-XXXX-XXXX` e il plugin Raffaello Licenze — Bookshop lo manda a questo sito con il `sub` di Raffaello Identity dell'acquirente. La licenza si attiva da sola sul suo profilo, subito o al primo accesso, con la scadenza decisa dal Bookshop. Con quantità maggiore di 1 l'acquirente riceve il primo codice e può regalare gli altri, che si riscattano a mano. Rimborso totale o annullamento sul Bookshop revocano la licenza.
+* **Acquisto sul Bookshop** (raffaellobookshop.it): License Manager for WooCommerce genera un codice `RSCU-XXXX-XXXX` e il plugin Raffaello Licenze — Bookshop lo registra su questo sito. Chi compra una copia sola la attiva sul suo profilo con il pulsante "Attiva sul mio account" dell'ordine; chi ne compra più di una riceve i codici da distribuire. Ogni codice vale per un solo account e si può sempre inserire a mano. La scadenza la decide il Bookshop. Rimborso totale o annullamento sul Bookshop revocano la licenza.
 * **Attivazione manuale** dall'admin, per l'assistenza.
 
 Funzionalità:
@@ -25,7 +25,7 @@ Funzionalità:
 * **Corsi LearnDash**: iscrizione automatica ai corsi delle licenze attive e disiscrizione alla scadenza o alla revoca. Si toccano solo le iscrizioni fatte dal plugin: quelle manuali o di gruppo restano.
 * Inserimento manuale del codice con messaggi chiari: codice non valido, già utilizzato, scaduto, non più attivo, accesso scaduto o revocato, codice di un'altra piattaforma (RAF Lab, Raffaello Digitale). Dopo dieci codici non validi in un'ora l'utente deve aspettare.
 * Pagina **"I miei contenuti"** (`[raffaello_miei_contenuti]`): licenze attive e scadute dell'utente, con la scadenza, i link ai contenuti e il form del codice.
-* Backoffice **Licenze**: catalogo (nome, SKU del prodotto del Bookshop, durata per i codici stampati, contenuti), codici stampati e acquistati (gli acquistati mascherati), import CSV, attivazioni con ricerca per email, `sub`, codice e ordine, revoca e attivazione manuale, impostazioni.
+* Backoffice **Licenze**: catalogo (nome, SKU del prodotto del Bookshop, durata per i codici stampati, contenuti), codici stampati e acquistati (gli acquistati mascherati), import CSV, attivazioni con ricerca per email, `sub`, codice e ordine, revoca, eliminazione e attivazione manuale, impostazioni.
 * Log su WooCommerce > Stato > Log (sorgente `raffaello-licenze`) se WooCommerce è attivo, altrimenti nel log PHP. Mai codici completi né segreti.
 * Aggiornamento automatico da GitHub.
 
@@ -42,6 +42,7 @@ Funzionalità:
 9. **Scadenze**: pagine e materiali controllano la scadenza a ogni richiesta, mentre l'iscrizione ai corsi LearnDash scaduti si toglie con il passaggio giornaliero del cron. Serve WP-Cron funzionante oppure, con `DISABLE_WP_CRON`, un cron di sistema: senza, le iscrizioni scadute restano.
 10. **Cache**: le pagine bloccate, quelle con le sezioni YOOtheme condizionate e quelle con gli shortcode del plugin o con l'elemento YOOtheme dei materiali nel contenuto escono con `DONOTCACHEPAGE` e le intestazioni anticache. Uno shortcode in un widget o in un template YOOtheme, fuori dal contenuto della pagina, si vede troppo tardi per le intestazioni: escludi a mano quelle pagine dalla cache. Verifica comunque che pagine riservate, corsi e download non arrivino dalla cache agli utenti collegati, per esempio con WP Rocket e "User Cache" attivo o con Cloudflare e "Cache Everything". Prova dopo una revoca, con due utenti diversi e da anonimo.
 11. **Rimborso parziale**: in **Licenze > Codici** "Revoca definitivamente" sul codice acquistato scelto, libero o già riscattato. Fa come la revoca dal Bookshop: il codice non si usa più, le sue attivazioni si revocano e i corsi LearnDash si riallineano. Se si interrompe con un errore, "Risincronizza" sul codice revocato rifà la revoca delle attivazioni e il riallineamento.
+12. **Revoca o elimina**, in **Licenze > Attivazioni**: "Revoca" toglie l'accesso e impedisce all'utente di riattivare lo stesso codice, "Riattiva" glielo ridà. "Elimina" toglie l'accesso ma lascia che l'utente attivi di nuovo il codice da solo: con un codice stampato la durata riparte da capo, con uno acquistato resta la scadenza dell'acquisto. Un codice revocato definitivamente resta revocato anche eliminando la sua attivazione.
 
 Aggiornando dalla 1.4 i dati si migrano da soli: ogni codice con contenuti diventa una licenza con gli stessi contenuti e lo stesso stato, ogni riscatto un'attivazione con la stessa data e la scadenza del codice. Le pagine con il blocco attivo restano bloccate. Le tabelle della 1.4 restano nel database.
 
@@ -61,10 +62,19 @@ Ritorno alla 1.4: dopo che la 1.5 ha ricevuto acquisti o riscatti, sostituire lo
 * Tabelle del plugin in InnoDB, e anche quelle della 1.4 finché non sono migrate: senza transazioni una migrazione interrotta resterebbe a metà. Con un altro motore le tabelle non si aggiornano e la migrazione non parte; Licenze > Impostazioni lo segnala.
 * Plugin **Raffaello Identity** per l'autenticazione SSO e per l'aggancio degli acquisti al profilo (`sub` di Identity).
 * Facoltativi: **LearnDash** (corsi), **ACF** (riquadro della pagina come field group), **YOOtheme Pro** (elemento e condizioni), **WooCommerce** (log).
-* Sul Bookshop: il plugin Raffaello Licenze — Bookshop, con WooCommerce, Action Scheduler e License Manager for WooCommerce 3.0.20. Il segreto condiviso si imposta dalle impostazioni dei due plugin, oppure con le costanti in `wp-config.php`.
+* Sul Bookshop: il plugin Raffaello Licenze — Bookshop, con WooCommerce, Action Scheduler e License Manager for WooCommerce. Il segreto condiviso si imposta dalle impostazioni dei due plugin, oppure con le costanti in `wp-config.php`.
 * Con nginx (che ignora il .htaccess) una regola che neghi l'accesso diretto a wp-content/uploads/rcl_materiali/: se manca, il plugin mostra agli amministratori la regola da aggiungere.
 
 == Changelog ==
+
+= 1.6.0 =
+* Nuovo: in Licenze > Attivazioni "Elimina", su ogni attivazione. L'utente perde l'accesso e i corsi, ma può attivare di nuovo lo stesso codice da solo; con "Revoca" invece non può. Un codice revocato definitivamente resta revocato. Chi ha eliminato che cosa resta nel log.
+* Modificato: un acquisto sul Bookshop non si attiva più da solo sul profilo di chi compra. Il Bookshop registra i codici (licenze_assegnate) e l'attivazione parte quando l'acquirente preme "Attiva sul mio account" nel suo ordine (nuovo evento licenze_attivate) o inserisce il codice. Con più copie nessuna va in automatico a chi compra. Lo stesso per gli acquisti arrivati prima di configurare lo SKU: si collegano alla licenza, senza attivarsi.
+* Nuovo: l'indirizzo /?raffaello_licenze=1 porta a "I miei contenuti", passando dal login di Raffaello Identity se serve. Lo usa il Bookshop.
+* Migliorato: un codice RSCU non ancora arrivato dal Bookshop dice di riprovare fra qualche minuto, invece di "Codice non valido".
+* Migliorato: dopo "Accedi" nel form del codice si torna alla pagina di partenza.
+* Modificato: il sub dell'acquirente non fa più parte del controllo di conflitto sui dati del Bookshop, bastano id, chiave e ordine: chi compra può non avere ancora un account collegato.
+* Richiede Raffaello Licenze — Bookshop 1.1.0. Si aggiorna prima questo sito e subito dopo il Bookshop: nel frattempo il Bookshop 1.0.3 segna "da sistemare" gli ordini nuovi, che poi si chiudono con "Reinvia".
 
 = 1.5.3 =
 * Corretto: un corso LearnDash entra fra quelli gestiti dal plugin prima dell'iscrizione, e i corsi gestiti si rileggono dal database sotto il lock. Un processo interrotto a metà non lascia più iscrizioni senza provenienza, e una scrittura non riuscita dei corsi gestiti è un errore.
